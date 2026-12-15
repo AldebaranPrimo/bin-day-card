@@ -74,16 +74,16 @@ bins:
 
 | Option | Default | Description |
 |---|---|---|
-| `calendar` | first `calendar.waste_collection_schedule…` | Calendar entity to read, or a list of calendars. `""` or `[]` reads no calendar (sensors only, see `entity`). |
+| `calendar` | first `calendar.waste_collection_schedule…` | Calendar entity to read, or a list of calendars. `""` or `[]` reads no calendar (sensors only, see `entity`). A calendar that cannot be read is named on the card; the others still show their dates. |
 | `bins` | one per event title | List of bins, see below. The order is the order of the legend and of bins due on the same day. |
 | `title` | *Waste collection*, translated | Card title. `""` hides the title row. |
 | `days` | `14` | Days shown in the strip, a whole number from 1 to 31. |
 | `lookahead_days` | `60` | How far ahead the card looks for the next date of each bin, a whole number from 1 to 366. |
 | `day_switch_time` | `10` | Whole hour (0-23) after which today's collection counts as done, like `day_switch_time` in Waste Collection Schedule. |
 | `language` | Home Assistant language | `en`, `it` or `de`; other languages fall back to English. |
-| `show_summary` | `true` | `false` hides the banner at the top (*Put out tonight: ...*). The tiles still show the bins you need now in full colour. The banner stays visible when no collection is found or the calendar cannot be read, so the card can say why it is empty. |
+| `show_summary` | `true` | `false` hides the banner at the top (*Put out tonight: ...*). The tiles still show the bins you need now in full colour. The banner stays visible when no collection is found, so the card can say why it is empty. |
 | `show_tiles` | `true` | `false` hides the row of bin tiles. |
-| `show_strip` | `true` | `false` hides the strip of days. With `show_tiles: false` as well, only the title, the banner and the legend are left (hide those too with `title: ""`, `show_summary: false` and `show_legend: false`): a compact card for a phone. |
+| `show_strip` | `true` | `false` hides the strip of days. With `show_tiles: false` as well, only the title, the banner and the legend are left (hide those too with `title: ""`, `show_summary: false` and `show_legend: false`; the line that names a calendar that cannot be read always stays): a compact card for a phone. |
 | `show_legend` | `true` | Colour legend at the bottom of the card. |
 | `highlight_sunday` | `true` | Sunday labels in red. |
 | `tap_entity` | the calendar | Entity whose details open when the card is tapped. `""` disables the tap. |

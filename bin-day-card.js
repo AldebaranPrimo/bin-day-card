@@ -6,7 +6,7 @@
  * titles name the waste type), or sensors whose attributes are YYYY-MM-DD dates.
  * https://github.com/AldebaranPrimo/bin-day-card — MIT licence.
  */
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 
 const STRINGS = {
   en: {
@@ -19,6 +19,7 @@ const STRINGS = {
     nextSub: (bins, day, n) => `Next: ${bins}, ${day} (in ${n} days).`,
     empty: "No collections scheduled",
     emptySub: "The calendar has no future dates: check the integration.",
+    unavailable: (ids) => `Calendar not available: ${ids}`,
     chipToday: "Today", chipTomorrow: "Tomorrow", chipDays: (n) => `${n} days`,
     noDate: "no date", and: "and", none: "no collection",
   },
@@ -32,6 +33,7 @@ const STRINGS = {
     nextSub: (bins, day, n) => `Prossimo: ${bins}, ${day} (tra ${n} giorni).`,
     empty: "Nessuna raccolta in calendario",
     emptySub: "Il calendario non ha date future: controlla l'integrazione.",
+    unavailable: (ids) => `Calendario non disponibile: ${ids}`,
     chipToday: "Oggi", chipTomorrow: "Domani", chipDays: (n) => `${n} giorni`,
     noDate: "nessuna data", and: "e", none: "nessuna raccolta",
   },
@@ -45,6 +47,7 @@ const STRINGS = {
     nextSub: (bins, day, n) => `Nächste Abholung: ${bins}, ${day} (in ${n} ${n === 1 ? 'Tag' : 'Tagen'})`,
     empty: "Keine Abholung geplant",
     emptySub: "Der Kalender hat keine zukünftigen Termine: prüfe die Integration!",
+    unavailable: (ids) => `Kalender nicht verfügbar: ${ids}`,
     chipToday: "Heute", chipTomorrow: "Morgen", chipDays: (n) => `${n} Tage`,
     noDate: "kein Datum", and: "und", none: "keine Abholung",
   },
@@ -135,8 +138,10 @@ class BinDayCard extends HTMLElement {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._sig = null;
     this._events = null;
+    this._failed = [];
     this._fetchedAt = 0;
-    if (this._hass) this._load().then(() => this._render());
+    this._applied = this._reads = (this._reads || 0) + 1;  // readings started with the old configuration are now out of date
+    if (this._hass) this._refresh();
   }
 
   set hass(hass) {
@@ -146,7 +151,7 @@ class BinDayCard extends HTMLElement {
     const sig = ids.map((id) => hass.states[id]?.last_updated).join("|") + "|" + key(now) + now.getHours() + "|" + (hass.locale?.language || hass.language);
     if (sig === this._sig) return;
     this._sig = sig;
-    this._load().then(() => this._render());
+    this._refresh();
   }
 
   getCardSize() { return 5; }
@@ -163,22 +168,30 @@ class BinDayCard extends HTMLElement {
     return auto ? [auto] : [];
   }
 
-  // calendar events: [{ title, date: "YYYY-MM-DD" }], refreshed at most every 30 minutes
+  // calendar events: [{ title, date: "YYYY-MM-DD" }], refreshed at most every 30 minutes.
+  // Each calendar is read on its own: one that fails goes in _failed and the others keep their events.
+  // Readings can overlap: one started before the reading already applied (or before the last setConfig) is dropped,
+  // and _load returns false so that it draws nothing.
+  _refresh() { this._load().then((current) => { if (current) this._render(); }); }
   async _load() {
     const cals = this._calendars();
-    if (!cals.length || !this._hass?.callApi) { this._events = []; return; }
-    if (this._events && Date.now() - this._fetchedAt < 1800000 && this._eventsDay === key(this._now())) return;
+    if (!cals.length || !this._hass?.callApi) { this._events = []; this._failed = []; return true; }
+    if (this._events && Date.now() - this._fetchedAt < 1800000 && this._eventsDay === key(this._now())) return true;
+    const reading = ++this._reads;
     const start = day0(this._now()), end = new Date(start.getTime() + (Math.max(this._config.days, this._config.lookahead_days) + 1) * 86400000);
-    try {
-      const lists = await Promise.all(cals.map((cal) => this._hass.callApi("GET", `calendars/${cal}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`)));
-      this._events = lists.flat().map((e) => ({ title: e.summary, date: e.start?.date || (e.start?.dateTime ? key(new Date(e.start.dateTime)) : null) })).filter((e) => e.date);
-      this._error = null;
-    } catch (err) {
-      this._events = [];
-      this._error = err?.message || String(err);
-    }
+    const read = async (cal) => {
+      const list = await this._hass.callApi("GET", `calendars/${cal}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`);
+      return list.map((e) => ({ title: e.summary, date: e.start?.date || (e.start?.dateTime ? key(new Date(e.start.dateTime)) : null) })).filter((e) => e.date);
+    };
+    const results = await Promise.allSettled(cals.map(read));
+    if (reading < this._applied) return false;
+    this._applied = reading;
+    this._events = results.flatMap((r) => r.status === "fulfilled" ? r.value : []);
+    this._failed = cals.filter((cal, i) => results[i].status === "rejected");
+    results.forEach((r, i) => { if (r.status === "rejected") console.warn(`bin-day-card: cannot read ${cals[i]}`, r.reason); });
     this._fetchedAt = Date.now();
     this._eventsDay = key(this._now());
+    return true;
   }
 
   // bins with their dates: configured ones, or one per event title found in the calendar
@@ -215,13 +228,18 @@ class BinDayCard extends HTMLElement {
     const undated = bins.filter((b) => !b.next);
 
     const todayBins = dated.filter((b) => b.inDays === 0), tomorrow = dated.filter((b) => b.inDays === 1);
+    // calendars that could not be read: named at the bottom, or in the banner when none could be read and there are no dates
+    let note = this._failed.length ? s.unavailable(this._failed.join(", ")) : "";
     let focus = [], head, sub;
     if (todayBins.length) { focus = todayBins; head = s.today(list(todayBins.map((b) => b.name))); sub = s.todaySub; }
     else if (tomorrow.length) { focus = tomorrow; head = s.tonight(list(tomorrow.map((b) => b.name))); sub = s.tonightSub(dayText(tomorrow[0].next)); }
     else if (dated.length) {
       const first = dated.filter((b) => b.inDays === dated[0].inDays);
       head = s.nothing; sub = s.nextSub(list(first.map((b) => b.name)), dayText(first[0].next), first[0].inDays);
-    } else { head = s.empty; sub = this._error || s.emptySub; }
+    } else {
+      head = s.empty; sub = s.emptySub;
+      if (note && this._failed.length === this._calendars().length) { sub = note; note = ""; }
+    }
     const focusIdx = new Set(focus.map((b) => b.i));
     const chip = (b) => b.inDays === 0 ? s.chipToday : b.inDays === 1 ? s.chipTomorrow : s.chipDays(b.inDays);
 
@@ -305,6 +323,8 @@ class BinDayCard extends HTMLElement {
         .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: .72rem; color: var(--secondary-text-color); }
         .banner:last-child, .tiles:last-child { margin-bottom: 0; }
         .tiles + .legend { margin-top: 0; }
+        .note { margin-top: 12px; font-size: .72rem; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+        .head + .note, .banner + .note, .tiles + .note, .note:first-child { margin-top: 0; }
         .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
         @container bdc (max-width: 420px) {
           ha-card { padding: 12px; }
@@ -328,7 +348,8 @@ class BinDayCard extends HTMLElement {
         </div>` : ""}
         ${c.show_tiles && bins.length ? `<div class="tiles ${focus.length ? "has-focus" : ""} ${bins.length > 5 ? "many" : ""}">${tiles}</div>` : ""}
         ${c.show_strip ? `<div class="strip">${cells.join("")}</div>` : ""}
-        ${c.show_legend && bins.length ? `<div class="legend">${bins.map((b) => `<span><i style="background:${b.color}"></i>${esc(b.name)}</span>`).join("")}</div>` : ""}
+        ${c.show_legend && bins.length ? `<div class="legend">${bins.map((b) => `<span><i style="background:${b.color}"></i>${esc(b.name)}</span>`).join("")}</div>` : ""}${note ? `
+        <div class="note">${esc(note)}</div>` : ""}
       </ha-card>`;
     const card = this.shadowRoot.querySelector("ha-card");
     card.style.cursor = tapEntity ? "pointer" : "";
