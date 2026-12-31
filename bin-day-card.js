@@ -6,7 +6,7 @@
  * titles name the waste type), or sensors whose attributes are YYYY-MM-DD dates.
  * https://github.com/AldebaranPrimo/bin-day-card — MIT licence.
  */
-const VERSION = "1.2.1";
+const VERSION = "1.2.2";
 
 const STRINGS = {
   en: {
@@ -62,6 +62,19 @@ const GUESSES = [
   { words: ["garden", "green", "vegetale", "verde", "grün", "sfalci", "yard"], color: "#c9a66b", icon: "mdi:leaf" },
   { words: ["residual", "general", "rest", "secco", "indifferenziat", "landfill", "refuse", "ordures"], color: "#4a4e55", icon: "mdi:trash-can-outline" },
 ];
+// Standard names that Waste Collection Schedule 3.0 gives in the Home Assistant language and that the words above
+// miss or get wrong. Compared with the whole title only, before the words, so other titles keep their guess.
+const STANDARD = new Map(Object.entries({
+  // recycling
+  "differenziata": 1, "wertstoffe": 1, "residuos reciclables": 1,
+  // plastic
+  "plastique": 1, "plástico": 1,
+  // organic and food waste
+  "residuos orgánicos": 3, "rifiuto alimentare": 3, "lebensmittelabfall": 3, "déchets alimentaires": 3,
+  "residuos alimentarios": 3, "etensresten": 3,
+  // garden waste
+  "déchets verts": 4, "tuinafval": 4, "residuos de jardinería": 4,
+}));
 const PALETTE = ["#1e6fd9", "#ffd500", "#6e3a1a", "#c9a66b", "#4a4e55", "#2e9e5b", "#d6453d", "#8a6bd1"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -113,13 +126,22 @@ function textFor(hex) {
   return l > 0.4 ? "#1d1d1d" : "#ffffff";
 }
 function guess(name) {
+  for (const v of [].concat(name ?? [])) if (STANDARD.has(norm(v))) return GUESSES[STANDARD.get(norm(v))];
   const n = norm(name);
   return GUESSES.find((g) => g.words.some((w) => n.includes(w)));
+}
+// Calendar used when none is configured: the first calendar.waste_collection_schedule… entity (the name the
+// integration gave before 3.0), otherwise the first calendar of the waste_collection_schedule integration
+// (from 3.0 a new entry is named after its title, e.g. calendar.my_town).
+function findCalendar(hass) {
+  const ids = Object.keys(hass?.states || {}).filter((e) => e.startsWith("calendar."));
+  return ids.find((e) => e.startsWith("calendar.waste_collection_schedule"))
+    || ids.find((e) => hass?.entities?.[e]?.platform === "waste_collection_schedule");
 }
 
 class BinDayCard extends HTMLElement {
   static getStubConfig(hass) {
-    const cal = Object.keys(hass?.states || {}).find((e) => e.startsWith("calendar.waste_collection_schedule"));
+    const cal = findCalendar(hass);
     return cal ? { calendar: cal } : {};
   }
 
@@ -164,19 +186,25 @@ class BinDayCard extends HTMLElement {
   _calendars() {
     const c = this._config;
     if (c.calendar !== undefined) return [].concat(c.calendar).filter(Boolean);
-    const auto = Object.keys(this._hass?.states || {}).find((e) => e.startsWith("calendar.waste_collection_schedule"));
+    const auto = findCalendar(this._hass);
     return auto ? [auto] : [];
   }
 
   // calendar events: [{ title, date: "YYYY-MM-DD" }], refreshed at most every 30 minutes.
   // Each calendar is read on its own: one that fails goes in _failed and the others keep their events.
   // Readings can overlap: one started before the reading already applied (or before the last setConfig) is dropped,
-  // and _load returns false so that it draws nothing.
+  // and _load returns false so that it draws nothing. A reading is reused only for the same list of calendars
+  // (_eventsFor); with no calendar to read, the readings still running are dropped too.
   _refresh() { this._load().then((current) => { if (current) this._render(); }); }
   async _load() {
     const cals = this._calendars();
-    if (!cals.length || !this._hass?.callApi) { this._events = []; this._failed = []; return true; }
-    if (this._events && Date.now() - this._fetchedAt < 1800000 && this._eventsDay === key(this._now())) return true;
+    const calKey = JSON.stringify(cals);
+    if (!cals.length || !this._hass?.callApi) {
+      this._applied = ++this._reads;
+      this._events = []; this._failed = []; this._eventsFor = null;
+      return true;
+    }
+    if (this._events && this._eventsFor === calKey && Date.now() - this._fetchedAt < 1800000 && this._eventsDay === key(this._now())) return true;
     const reading = ++this._reads;
     const start = day0(this._now()), end = new Date(start.getTime() + (Math.max(this._config.days, this._config.lookahead_days) + 1) * 86400000);
     const read = async (cal) => {
@@ -189,6 +217,7 @@ class BinDayCard extends HTMLElement {
     this._events = results.flatMap((r) => r.status === "fulfilled" ? r.value : []);
     this._failed = cals.filter((cal, i) => results[i].status === "rejected");
     results.forEach((r, i) => { if (r.status === "rejected") console.warn(`bin-day-card: cannot read ${cals[i]}`, r.reason); });
+    this._eventsFor = calKey;
     this._fetchedAt = Date.now();
     this._eventsDay = key(this._now());
     return true;

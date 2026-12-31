@@ -43,8 +43,9 @@ Resources) with URL `/local/bin-day-card.js` and type **JavaScript module**.
 
 ## Configuration
 
-The shortest configuration has no options at all. The card finds the first `calendar.waste_collection_schedule…`
-entity, creates one bin per event title and guesses colours and icons from the names:
+The shortest configuration has no options at all. The card finds the calendar of Waste Collection Schedule (the first
+`calendar.waste_collection_schedule…` entity, otherwise the first calendar of the integration), creates one bin per
+event title and guesses colours and icons from the names:
 
 ```yaml
 type: custom:bin-day-card
@@ -57,12 +58,14 @@ type: custom:bin-day-card
 calendar: calendar.waste_collection_schedule_my_town
 bins:
   - name: Organic
+    match: [Organic, Organic Waste]   # the event titles in the calendar, if different from the name
     color: "#6e3a1a"
     icon: mdi:food-apple-outline
   - name: Plastic & cans
-    match: Packaging          # the event title in the calendar, if different from the name
+    match: [Packaging, Recycling]
     color: "#1e6fd9"
   - name: Paper
+    match: [Paper, Paper & Cardboard]
     color: "#ffd500"
   - name: Garden
     match: [Green waste, Garden waste]
@@ -70,11 +73,21 @@ bins:
     color: "#4a4e55"
 ```
 
+### Waste Collection Schedule 3.0
+
+Version 3.0 of the integration renames most waste types to standard names in the Home Assistant language (for example
+*Recycling*, *Paper & Cardboard*, *Organic Waste*, or *Differenziata*, *Carta e cartone*, *Organico* in Italian).
+After updating, check `match` and `name` of your bins: a title written with the old name no longer finds its dates.
+The right name is the one you read in the calendar (open the calendar entity, or the Calendar page of Home Assistant).
+Alternatively, give the type its old name again with the `alias` option of the integration. New entries of the
+integration are also named after their title (`calendar.my_town` instead of `calendar.waste_collection_schedule_…`):
+the card still finds them without options.
+
 ### Card options
 
 | Option | Default | Description |
 |---|---|---|
-| `calendar` | first `calendar.waste_collection_schedule…` | Calendar entity to read, or a list of calendars. `""` or `[]` reads no calendar (sensors only, see `entity`). A calendar that cannot be read is named on the card; the others still show their dates. |
+| `calendar` | first `calendar.waste_collection_schedule…`, otherwise the first calendar of Waste Collection Schedule | Calendar entity to read, or a list of calendars. `""` or `[]` reads no calendar (sensors only, see `entity`). A calendar that cannot be read is named on the card; the others still show their dates. |
 | `bins` | one per event title | List of bins, see below. The order is the order of the legend and of bins due on the same day. |
 | `title` | *Waste collection*, translated | Card title. `""` hides the title row. |
 | `days` | `14` | Days shown in the strip, a whole number from 1 to 31. |
@@ -100,8 +113,9 @@ bins:
 | `entity` | none | Optional sensor whose attribute names are `YYYY-MM-DD` dates, all for this bin: for example a Waste Collection Schedule sensor with `details_format: upcoming` and `types:` limited to this one waste type. Its dates are added to the ones found in the calendar. |
 
 Guessed colours and icons: paper yellow, plastic and packaging blue, glass green, organic brown, garden ochre,
-general waste dark grey. They recognise a few words in English, Italian, German, French, Spanish and Dutch; set
-`color` and `icon` when the guess is wrong.
+general waste dark grey. They recognise a few words in English, Italian, German, French, Spanish and Dutch, and the
+standard names that Waste Collection Schedule 3.0 gives to these types in the same languages; set `color` and `icon`
+when the guess is wrong.
 
 ## Translations
 
